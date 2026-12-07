@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-KGB is a lightweight knowledge base of supplier contracts (mostly scanned Mongolian PDFs, plus docx/xlsx/images). The question it answers: "Is this item already covered by a contract? With whom, at what price, and is the contract still valid?" It is built in small milestones (M0–M8), each checkable on its own. Done so far: config, load, llm, triage, extract, meta, store, ingest, search (M0–M7) and the HTTP API `api` (M8a, FastAPI). Not yet written (sidelined): `check`, `cli`, an MCP server. Do not assume those modules exist.
+KGB is a lightweight knowledge base of supplier contracts (mostly scanned Mongolian PDFs, plus docx/xlsx/images). The question it answers: "Is this item already covered by a contract? With whom, at what price, and is the contract still valid?" It is built in small milestones (M0–M8), each checkable on its own. Done so far: config, load, llm, triage, extract, meta, store, ingest, search (M0–M7) and the HTTP API `api` (M8a, FastAPI), plus its container (`Dockerfile`, `compose.yaml`) and the data packer `bundle`. Not yet written (sidelined): `check`, `cli`, an MCP server. Do not assume those modules exist.
 
 ## Commands
 
@@ -36,6 +36,8 @@ uv run python -m kgb.store [fts "<words>"]                       # SQLite/FTS5 c
 uv run python -m kgb.search ["<query>"...] [--mode hybrid|keyword|semantic] [--active] [-k N]   # API: six acceptance queries x 3 modes, or yours; keyword needs no API
 uv run python -m kgb.api                                         # serve on 127.0.0.1:8000, Swagger UI at /docs (KGB_API_HOST/PORT/KEY)
 uv run python -m kgb.api --selftest                              # API (embeddings): in-process requests against the real index
+uv run python -m kgb.bundle [dest_dir] [--with-contracts]        # no API: dist/kgb-data-<time>.tar.gz of data/ for the server
+docker compose up -d --build                                     # serve the API in a container on :8000, ./data bind-mounted
 ```
 
 Source documents go in `data/contracts/` (git-ignored; real sample files named `[Sample] Contract #A..D.pdf`). The triage probe checks results against the expected item pages of those four samples (`triage.EXPECTED`).
@@ -44,7 +46,7 @@ Source documents go in `data/contracts/` (git-ignored; real sample files named `
 
 Pipeline: `load → triage → extract → fill_forward → extract_meta → embed → store → search → (check)`, all but `search` and the parenthesised part driven by `ingest`. The parenthesised step is planned, not built; the approved design is in the auto-memory notes (`kgb-design-doc`, `kgb-milestones`).
 
-Dependency graph (acyclic): `config`, `schema` ← everything; `load` ← schema; `llm` ← config, schema; `triage`, `extract` ← llm, load, schema; `meta` ← llm, load.shrink, schema; `store` ← config, schema; `search` ← config, schema, store (`llm.embed` imported late); `ingest` ← all of the above except `search`; `api` ← config, schema, store, search, ingest.
+Dependency graph (acyclic): `config`, `schema` ← everything; `load` ← schema; `llm` ← config, schema; `triage`, `extract` ← llm, load, schema; `meta` ← llm, load.shrink, schema; `store` ← config, schema; `search` ← config, schema, store (`llm.embed` imported late); `ingest` ← all of the above except `search`; `api` ← config, schema, store, search, ingest; `bundle` ← config, store, ingest.
 
 Seams that must be preserved:
 - **Only `kgb/llm.py` imports `openai`.** It uses the Responses API (`responses.parse(text_format=...)`) with strict structured outputs, `store=False`, and a cached thread-safe client. Pydantic models in `schema.py` double as the LLM output schemas.
@@ -65,6 +67,7 @@ Behaviour that spans files and is easy to break:
 - **Search modes** (`search_many(..., mode=, active_only=)`): `hybrid` (RRF of both sides, default), `keyword` (FTS only, never embeds; score = bm25), `semantic` (vectors only; score = cosine). `k` is capped at `POOL` (50). `active_only` excludes expired contracts when candidates are chosen (an SQL condition in `fts_search`, a `valid_to` column in the vector snapshot for `vector_search`), never after the 50-candidate pool, so a long run of expired matches cannot hide active ones. Live: hybrid and keyword 6/6 on the acceptance queries, semantic 5/6 (misses "хамгаалалтын гутал"), so hybrid stays the default.
 - **One PDF upload** (`ingest.ingest_pdf(bytes, filename, store)`, used by both `POST /contracts` and `kgb.ingest --pdf`): `check_pdf` refuses non-PDF, empty or oversized input (`RejectedFile.reason`: type/size/empty/unreadable) before anything is written; a PDF that cannot be rendered leaves no half work folder. The sha12 of the bytes is the id, so the same PDF again (any name) is fully cached: 0 model calls, no rendering, no index write. A per-document lock (`_doc_lock`) makes simultaneous uploads of one file run the pipeline once. Only that document is touched (no folder scan, no reindex). `Report.llm_calls` is a global counter delta, so it also counts calls of other documents in flight (`--jobs`, concurrent uploads); `Report.ran` is exact.
 - **FTS5 trigram is substring search, case-insensitive on Cyrillic, but a term shorter than 3 characters matches nothing** (e.g. the "20" in "муфт 20"); `search.terms()` drops such terms from the keyword side and the vector side carries them. Known limit: a size typed as a bare number ("муфт 20" vs the stored "ф20") ranks all sizes of муфт about equally (code 619 comes 2nd of 4); fixing it needs a short-term boost, not done.
+- **Container** (`Dockerfile`, `compose.yaml`): the image holds only the code and the locked deps (`uv sync --frozen --no-dev`, editable, so `config.ROOT` is `/app`); `.dockerignore` lets in only `pyproject.toml`, `uv.lock`, `.python-version` and `kgb/`. The data is bind-mounted at `/app/data`, and compose pins `KGB_DATA/DB/WORK`, `KGB_API_HOST=0.0.0.0` and port 8000 over any `.env` value. The container runs as `KGB_UID:KGB_GID` (default 1000). The healthcheck fails on an empty index, so a wrong mount shows as `unhealthy`. `kgb.bundle` builds the archive the server unpacks to `./data`: a `Store.export` copy of the index, `work/`, `probe/` and a `BUNDLE.json` manifest, with owners and modes normalised and `*.tmp` skipped. The data never goes into git (the repository is public).
 - Strict structured outputs require every field; in LLM-facing models only use `X | None = None` defaults.
 
 ## Conventions

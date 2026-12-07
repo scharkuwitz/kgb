@@ -1,0 +1,38 @@
+# KGB HTTP API.   docker compose up -d --build      then   curl localhost:8000/health
+#
+# Data lives on the host, not in the image: ./data (or KGB_DATA_DIR) is bind-mounted at /app/data and must hold
+# kgb.sqlite and work/ (make it with `uv run python -m kgb.bundle` on the machine that ran the ingest, then unpack
+# it here). On a Linux engine a missing folder is refused (create_host_path: false); Docker Desktop creates it
+# anyway. Either way an empty index makes the container "unhealthy" (`docker compose ps`), never silently "healthy".
+#
+# Settings come from ./.env (OPENAI_API_KEY, KGB_EMBED_MODEL/DIM, KGB_API_KEY, KGB_MAX_UPLOAD_MB, ...), the same
+# file the CLI reads. Paths, host and port inside the container are fixed below and override any .env value.
+# Compose also reads ./.env for the ${...} values here:
+#   KGB_UID / KGB_GID   owner of the data folder on the host (default 1000:1000; see `id -u`, `id -g`)
+#   KGB_DATA_DIR        host data folder (default ./data)
+#   KGB_PUBLISH         host port, or ip:port such as 127.0.0.1:8000 behind a reverse proxy (default 8000)
+
+services:
+  api:
+    build: .
+    image: kgb-api:latest
+    restart: unless-stopped
+    init: true
+    user: "${KGB_UID:-1000}:${KGB_GID:-1000}"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      KGB_DATA: /app/data
+      KGB_DB: /app/data/kgb.sqlite
+      KGB_WORK: /app/data/work
+      KGB_API_HOST: 0.0.0.0
+      KGB_API_PORT: "8000"
+    ports:
+      - "${KGB_PUBLISH:-8000}:8000"
+    volumes:
+      - type: bind
+        source: ${KGB_DATA_DIR:-./data}
+        target: /app/data
+        bind:
+          create_host_path: false

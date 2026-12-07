@@ -70,7 +70,41 @@ uv run python -m kgb.api --selftest   # the same requests in-process against you
 
 `keyword` mode needs no OpenAI call; `hybrid` (the default) is the most reliable. Settings: `KGB_API_HOST` (use `0.0.0.0` for the office LAN), `KGB_API_PORT`, `KGB_API_KEY` (when set, send it as the `X-API-Key` header; the Swagger UI has an Authorize button), `KGB_MAX_UPLOAD_MB`. The machine-readable description is at `/openapi.json`, for AI tools that read OpenAPI.
 
-**Loading many contracts once:** put them in `data/contracts/`, run `uv run python -m kgb.ingest data/contracts --jobs 3` (re-run until it reports 0 failed; finished work is never redone), check with `uv run python -m kgb.search`, then either serve that index directly or copy it with `--export` to the server (set `KGB_DB` there). Back up `data/work/`: it holds every reading and embedding, and `--reindex` rebuilds an index from it for free. The server must use the same `KGB_EMBED_MODEL` and `KGB_EMBED_DIM` as the ingestion, and needs `OPENAI_API_KEY` for `semantic`/`hybrid` queries and uploads.
+**Loading many contracts once:** put them in `data/contracts/`, run `uv run python -m kgb.ingest data/contracts --jobs 3` (re-run until it reports 0 failed; finished work is never redone), check with `uv run python -m kgb.search`, then either serve that index directly, copy it with `--export` to the server (set `KGB_DB` there), or pack everything with `kgb.bundle` for the Docker setup (see "Run with Docker"). Back up `data/work/`: it holds every reading and embedding, and `--reindex` rebuilds an index from it for free. The server must use the same `KGB_EMBED_MODEL` and `KGB_EMBED_DIM` as the ingestion, and needs `OPENAI_API_KEY` for `semantic`/`hybrid` queries and uploads.
+
+## Run with Docker
+
+The image holds the code only. The data stays on the host: `compose.yaml` bind-mounts `./data` at `/app/data`, and the container reads `data/kgb.sqlite` and `data/work/` there (uploads write there too).
+
+**1. Pack the data** on the machine that ran the ingest:
+
+```bash
+uv run python -m kgb.bundle            # dist/kgb-data-<time>.tar.gz: index (consistent copy), work/, probe/, BUNDLE.json
+```
+
+It prints a manifest (documents, items, embedding model and dimension, any work folder missing from the index or the other way round), the sha256, and the commands below. `--with-contracts` adds `data/contracts/` too; the API does not need it, since `work/` keeps a copy of each source. The archive holds the contracts, so copy it to the server directly and never commit it: the repository is public, and `data/` and `dist/` are git-ignored.
+
+**2. On the server**, in the repository checkout (after `git pull`):
+
+```bash
+scp kgb-data-<time>.tar.gz <server>:<checkout>/        # from your machine
+docker compose down                                    # if running: data/ must not change under the server
+mv data data.old; tar -xzf kgb-data-<time>.tar.gz      # unpacks to ./data
+cp .env.example .env                                   # first time: set OPENAI_API_KEY (and KGB_API_KEY for a LAN)
+docker compose up -d --build
+docker compose ps                                      # "healthy" once the index is loaded and has items
+curl -s localhost:8000/health                          # the counts match the manifest
+```
+
+Inside the container the data paths, `KGB_API_HOST=0.0.0.0` and port 8000 are fixed. A `.env` copied from Windows with `KGB_DATA`/`KGB_DB`/`KGB_WORK` lines does no harm, because compose overrides them. Every other setting comes from `.env`. `KGB_EMBED_MODEL` and `KGB_EMBED_DIM` must match the bundle (see `data/BUNDLE.json`). In the same `.env`, compose also reads these settings:
+
+| Variable | Default | Use |
+|---|---|---|
+| `KGB_UID`, `KGB_GID` | `1000` | Owner of `data/` on the server (`id -u`, `id -g`): the container runs as this user and must be able to write there |
+| `KGB_DATA_DIR` | `./data` | Host folder to mount |
+| `KGB_PUBLISH` | `8000` | Host port, or `127.0.0.1:8000` behind a reverse proxy |
+
+The container shows as `unhealthy` when the index it sees is empty, which usually means the wrong folder was mounted. To rebuild the index from `work/` inside the container: `docker compose exec api python -m kgb.ingest --reindex`. The other probes run the same way, for example `docker compose exec api python -m kgb.search --mode keyword "муфт 20"`.
 
 ## Tests
 

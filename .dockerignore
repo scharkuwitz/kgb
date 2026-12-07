@@ -1,0 +1,7 @@
+# Only pyproject.toml, uv.lock, .python-version and kgb/ go into the image.
+*
+!pyproject.toml
+!uv.lock
+!.python-version
+!kgb/
+kgb/**/__pycache__
