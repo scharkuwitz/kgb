@@ -88,10 +88,12 @@ def build(dest_dir: str | Path = config.ROOT / "dist", *, data: Path | None = No
         trees.append((data / "contracts", "data/contracts"))
 
     with tempfile.TemporaryDirectory() as tmp:
-        st = store.Store(db)
-        snapshot = st.export(Path(tmp) / "kgb.sqlite")
-        counts = st.counts()
-        indexed = {d["id"] for d in st.documents()}
+        snapshot = store.Store(db).export(Path(tmp) / "kgb.sqlite")
+        # Describe the copy that goes into the archive, not the live index, which an ingest or upload may change
+        # after the export.
+        packed = store.Store(snapshot)
+        counts = packed.counts()
+        indexed = {d["id"] for d in packed.documents()}
         complete, incomplete = check_work(work)
 
         entries = [(snapshot, "data/kgb.sqlite")]
@@ -130,6 +132,14 @@ def build(dest_dir: str | Path = config.ROOT / "dist", *, data: Path | None = No
     return archive, manifest
 
 
+def unpack_command(archive_name: str) -> str:
+    """The shell line that puts an archive in place of ./data on the server (README shows the same line). The old
+    data/ is moved to a new data.old-<time>/; if it cannot be moved, nothing is unpacked, so a new bundle never
+    lands on top of old work folders (a later --reindex would bring documents back that the bundle dropped)."""
+    return ('if [ -e data ]; then mv -T data "data.old-$(date +%Y%m%d-%H%M%S)"; fi '
+            f"&& [ ! -e data ] && tar -xzf {archive_name}")
+
+
 def sha256(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -156,10 +166,11 @@ if __name__ == "__main__":
     print(f"\nwrote {path.resolve()} ({size:.1f} MB, {time.perf_counter() - started:.0f}s)")
     print(f"sha256 {sha256(path)}")
     print(f"""
-On the server, in the folder holding compose.yaml (the stack must be stopped while data/ is replaced):
+On the server, in the folder holding compose.yaml (the stack must be stopped while data/ is replaced; the old
+data/ is kept as data.old-<time>/, and nothing is unpacked if it cannot be moved, so a bundle never mixes with it):
   scp "{path.name}" <server>:<that folder>/
   docker compose down                          # if it is running
-  mv data data.old 2>/dev/null; tar -xzf {path.name}
+  {unpack_command(path.name)}
   docker compose up -d --build
   curl -s localhost:8000/health                # documents {m['index']['documents']}, items {m['index']['items']}
 The server's .env must use KGB_EMBED_MODEL={m['embed_model']} and KGB_EMBED_DIM={m['embed_dim']} (the defaults if unset).""")

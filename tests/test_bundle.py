@@ -77,6 +77,34 @@ def test_layout_manifest_and_index_copy(data, tmp_path):
         assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
 
+def test_manifest_describes_the_packed_snapshot_not_the_live_index(data, tmp_path, monkeypatch):
+    """An upload landing in the live index right after the export must not show up in the manifest."""
+    real_export = Store.export
+
+    def export_then_live_write(self, dest):
+        out = real_export(self, dest)
+        items = [Item(name="Оффисын сандал", unit_price=250000.0, search_text="оффисын сандал")]
+        Store(data / "kgb.sqlite").upsert(DocRecord("ccc", "ccc.pdf", 1, ContractMeta(doc_type="framework"), items,
+                                                    np.eye(1, DIM, dtype=np.float32)))
+        return out
+
+    monkeypatch.setattr(Store, "export", export_then_live_write)
+    path, manifest = build(data, tmp_path)
+    assert Store(data / "kgb.sqlite").counts()["documents"] == 3  # the live index did change
+    assert manifest["index"]["documents"] == 2 and manifest["index"]["items"] == 2
+    assert manifest["work_not_indexed"] == ["ccc"]  # still needs a reindex on the server
+    with tarfile.open(path) as tar:
+        tar.extractall(tmp_path / "server", filter="data")
+    assert Store(tmp_path / "server" / "data" / "kgb.sqlite").counts()["documents"] == 2
+    assert not (tmp_path / "server" / "data" / "kgb.sqlite-wal").exists()
+
+
+def test_unpack_command_is_the_one_in_the_readme():
+    line = bundle.unpack_command("kgb-data-<time>.tar.gz")
+    assert line in (config.ROOT / "README.md").read_text(encoding="utf-8")
+    assert 'mv -T data "data.old-$(date' in line and "&& [ ! -e data ] && tar -xzf" in line
+
+
 def test_with_contracts(data, tmp_path):
     path, manifest = build(data, tmp_path, with_contracts=True)
     with tarfile.open(path) as tar:

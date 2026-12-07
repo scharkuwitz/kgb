@@ -89,12 +89,14 @@ It prints a manifest (documents, items, embedding model and dimension, any work 
 ```bash
 scp kgb-data-<time>.tar.gz <server>:<checkout>/        # from your machine
 docker compose down                                    # if running: data/ must not change under the server
-mv data data.old; tar -xzf kgb-data-<time>.tar.gz      # unpacks to ./data
+if [ -e data ]; then mv -T data "data.old-$(date +%Y%m%d-%H%M%S)"; fi && [ ! -e data ] && tar -xzf kgb-data-<time>.tar.gz
 cp .env.example .env                                   # first time: set OPENAI_API_KEY (and KGB_API_KEY for a LAN)
 docker compose up -d --build
 docker compose ps                                      # "healthy" once the index is loaded and has items
 curl -s localhost:8000/health                          # the counts match the manifest
 ```
+
+The unpack line moves the old `data/` to a new `data.old-<time>/` folder and unpacks only if that move worked. The bundle therefore replaces `data/` and is never laid over old work folders, where a later `--reindex` would bring back documents the bundle dropped. Delete the `data.old-*` folders once the new data is healthy.
 
 Inside the container the data paths, `KGB_API_HOST=0.0.0.0` and port 8000 are fixed. A `.env` copied from Windows with `KGB_DATA`/`KGB_DB`/`KGB_WORK` lines does no harm, because compose overrides them. Every other setting comes from `.env`. `KGB_EMBED_MODEL` and `KGB_EMBED_DIM` must match the bundle (see `data/BUNDLE.json`). In the same `.env`, compose also reads these settings:
 

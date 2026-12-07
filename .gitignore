@@ -7,7 +7,7 @@ data/probe/
 *.sqlite
 *.sqlite-*
 data/contracts/
-data.old/
+data.old*/
 dist/
 
 # Claude Code: per-machine settings; /tlds output (clones, surveys, rendered pages)
