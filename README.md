@@ -102,11 +102,11 @@ Inside the container the data paths, `KGB_API_HOST=0.0.0.0` and port 8000 are fi
 
 | Variable | Default | Use |
 |---|---|---|
-| `KGB_UID`, `KGB_GID` | `1000` | Owner of `data/` on the server (`id -u`, `id -g`): the container runs as this user and must be able to write there |
+| `KGB_UID`, `KGB_GID` | owner of `data/` | The API runs as the owner of the mounted folder, whoever unpacked it (root after `sudo tar`). Set these only to force another user |
 | `KGB_DATA_DIR` | `./data` | Host folder to mount |
 | `KGB_PUBLISH` | `8000` | Host port, or `127.0.0.1:8000` behind a reverse proxy |
 
-The container shows as `unhealthy` when the index it sees is empty, which usually means the wrong folder was mounted. To rebuild the index from `work/` inside the container: `docker compose exec api python -m kgb.ingest --reindex`. The other probes run the same way, for example `docker compose exec api python -m kgb.search --mode keyword "муфт 20"`.
+If the API cannot write some path under `data/`, it stops at start and names the path and the fix in `docker compose logs` (`sudo chown -R "$(id -u):$(id -g)" data`). The container shows as `unhealthy` when the index it sees is empty, which usually means the wrong folder was mounted. To rebuild the index from `work/` inside the container: `docker compose exec api kgb-entrypoint python -m kgb.ingest --reindex`. The other probes run the same way, for example `docker compose exec api kgb-entrypoint python -m kgb.search --mode keyword "муфт 20"`. Keep the `kgb-entrypoint` prefix: `exec` would otherwise run as root and could leave files under `data/` that the API cannot write.
 
 ## Tests
 
