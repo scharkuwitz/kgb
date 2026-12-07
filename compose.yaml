@@ -8,7 +8,7 @@
 # Settings come from ./.env (OPENAI_API_KEY, KGB_EMBED_MODEL/DIM, KGB_API_KEY, KGB_MAX_UPLOAD_MB, ...), the same
 # file the CLI reads. Paths, host and port inside the container are fixed below and override any .env value.
 # Compose also reads ./.env for the ${...} values here:
-#   KGB_UID / KGB_GID   owner of the data folder on the host (default 1000:1000; see `id -u`, `id -g`)
+#   KGB_UID / KGB_GID   only to override: the API runs as the owner of the data folder (docker-entrypoint.sh)
 #   KGB_DATA_DIR        host data folder (default ./data)
 #   KGB_PUBLISH         host port, or ip:port such as 127.0.0.1:8000 behind a reverse proxy (default 8000)
 
@@ -18,7 +18,6 @@ services:
     image: kgb-api:latest
     restart: unless-stopped
     init: true
-    user: "${KGB_UID:-1000}:${KGB_GID:-1000}"
     env_file:
       - path: .env
         required: false

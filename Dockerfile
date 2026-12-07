@@ -39,14 +39,15 @@ ENV PATH=/app/.venv/bin:$PATH \
     KGB_API_HOST=0.0.0.0 \
     KGB_API_PORT=8000
 
-# Runs as a non-root user; compose.yaml can switch the uid/gid to the owner of the mounted data folder.
-RUN useradd --uid 1000 --user-group --no-create-home --home-dir /app kgb \
-    && mkdir -p /app/data && chown kgb:kgb /app/data
-USER kgb
+# Starts as root only to look at the mounted data folder: docker-entrypoint.sh then runs the API as the owner of
+# that folder (or KGB_UID/KGB_GID), so the index and uploads are writable whoever unpacked the data on the host.
+COPY docker-entrypoint.sh /usr/local/bin/kgb-entrypoint
+RUN sed -i 's/\r$//' /usr/local/bin/kgb-entrypoint && chmod 755 /usr/local/bin/kgb-entrypoint && mkdir -p /app/data
 
 EXPOSE 8000
 # Healthy = serving AND the index has items: a wrong or empty data mount shows as "unhealthy" in `docker compose ps`.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD ["python", "-c", "import json, urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4); assert json.load(r)['status'] == 'ok', 'index is empty'"]
 
+ENTRYPOINT ["kgb-entrypoint"]
 CMD ["python", "-m", "kgb.api"]

@@ -4,4 +4,5 @@
 !uv.lock
 !.python-version
 !kgb/
+!docker-entrypoint.sh
 kgb/**/__pycache__
